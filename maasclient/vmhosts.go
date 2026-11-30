@@ -37,7 +37,6 @@ type VMHost interface {
 	Get(ctx context.Context) (VMHost, error)
 	Update(ctx context.Context, params Params) (VMHost, error)
 	Delete(ctx context.Context) error
-	Refresh(ctx context.Context) (VMHost, error)
 
 	// VM Host specific operations
 	Composer() VMComposer
@@ -225,30 +224,6 @@ func (c *vmHost) Update(ctx context.Context, params Params) (VMHost, error) {
 func (c *vmHost) Delete(ctx context.Context) error {
 	_, err := c.client.Delete(ctx, c.apiPath, url.Values{})
 	return err
-}
-
-// Refresh asks MAAS to refresh the vm-host and its resources.
-func (c *vmHost) Refresh(ctx context.Context) (VMHost, error) {
-	params := ParamsBuilder().Set(Operation, OperationRefreshVMHost)
-	resp, err := c.client.Post(ctx, c.apiPath, params.Values())
-	if err != nil {
-		return nil, err
-	}
-
-	var vmHostData vmHostDetails
-	if err := unMarshalJson(resp, &vmHostData); err != nil {
-		return nil, err
-	}
-
-	systemID := c.systemID
-	if vmHostData.ID != 0 {
-		systemID = strconv.Itoa(vmHostData.ID)
-	}
-	return &vmHost{
-		Controller: c.Controller,
-		systemID:   systemID,
-		data:       vmHostData,
-	}, nil
 }
 
 func (c *vmHost) Composer() VMComposer {

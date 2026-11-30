@@ -32,31 +32,6 @@ func testClient(t *testing.T, handler http.HandlerFunc) ClientSetInterface {
 	return NewAuthenticatedClientSet(server.URL, "consumer:token:secret")
 }
 
-func TestVMHostRefresh(t *testing.T) {
-	c := testClient(t, func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodPost || r.URL.Path != "/api/2.0/vm-hosts/7/" {
-			t.Errorf("unexpected request: %s %s", r.Method, r.URL.Path)
-		}
-		body, _ := io.ReadAll(r.Body)
-		if !strings.Contains(string(body), "op=refresh") {
-			t.Errorf("body missing op=refresh: %s", body)
-		}
-		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`{"id":7,"name":"host-7","type":"lxd","zone":{"id":1,"name":"az1"},"pool":{"id":2,"name":"pool"}}`))
-	})
-
-	host, err := c.VMHosts().VMHost("7").Refresh(context.Background())
-	if err != nil {
-		t.Fatalf("Refresh: %v", err)
-	}
-	if host.SystemID() != "7" || host.Name() != "host-7" {
-		t.Fatalf("host = %s/%s", host.SystemID(), host.Name())
-	}
-	if host.Zone() == nil || host.Zone().Name() != "az1" {
-		t.Fatalf("zone = %#v", host.Zone())
-	}
-}
-
 func TestVMHostMachinesListPopulated(t *testing.T) {
 	c := testClient(t, func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet || r.URL.Path != "/api/2.0/vm-hosts/7/machines/" {

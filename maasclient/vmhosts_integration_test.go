@@ -71,26 +71,6 @@ func TestIntegrationVMHostReadOnly(t *testing.T) {
 	}
 }
 
-// TestIntegrationVMHostRefresh refreshes a specific vm-host. Set
-// MAAS_TEST_VM_HOST_ID to a disposable lab host; refresh mutates host state.
-func TestIntegrationVMHostRefresh(t *testing.T) {
-	id := os.Getenv("MAAS_TEST_VM_HOST_ID")
-	if id == "" {
-		t.Skip("MAAS_TEST_VM_HOST_ID is required")
-	}
-	c := integrationClient(t)
-	ctx := context.Background()
-
-	host, err := c.VMHosts().VMHost(id).Refresh(ctx)
-	if err != nil {
-		t.Fatalf("VMHost.Refresh: %v", err)
-	}
-	if host.SystemID() == "" {
-		t.Fatal("refreshed host has an empty system id")
-	}
-	t.Logf("refreshed host id=%s name=%s type=%s", host.SystemID(), host.Name(), host.Type())
-}
-
 // TestIntegrationMachineMarkBroken marks a specific machine Broken. Set
 // MAAS_TEST_BROKEN_MACHINE_ID to a disposable machine; this is destructive.
 func TestIntegrationMachineMarkBroken(t *testing.T) {
