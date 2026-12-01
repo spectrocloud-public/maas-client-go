@@ -19,10 +19,8 @@ package maasclient
 import (
 	"context"
 	"fmt"
-	"net/http"
 	"net/url"
 	"strconv"
-	"strings"
 )
 
 // VMHosts interface for managing VM hosts collection
@@ -100,8 +98,8 @@ type vmComposer struct {
 // vmHostMachines implements VMHostMachines interface
 type vmHostMachines struct {
 	Controller
-	systemID     string
-	hostSystemID string
+	systemID string
+	name     string
 }
 
 // NewVMHostsClient creates a new VMHosts client
@@ -244,8 +242,8 @@ func (c *vmHost) Machines() VMHostMachines {
 			apiPath: fmt.Sprintf("/vm-hosts/%s/machines/", c.systemID),
 			params:  ParamsBuilder(),
 		},
-		systemID:     c.systemID,
-		hostSystemID: c.data.Host.SystemID,
+		systemID: c.systemID,
+		name:     c.data.Name,
 	}
 }
 
@@ -273,46 +271,38 @@ func (c *vmComposer) Compose(ctx context.Context, params Params) (Machine, error
 	return NewMachinesClient(c.client.(*authenticatedClient)).Machine(machineData.SystemID), nil
 }
 
-// Implementation of VMHostMachines interface
+// Implementation of VMHostMachines interface.
+//
+// MAAS has no /vm-hosts/{id}/machines/ endpoint, so this call returns 404 on
+// every supported version. List keeps that behavior for callers that already
+// depend on it; use ListPopulated for the working implementation.
 func (c *vmHostMachines) List(ctx context.Context) ([]Machine, error) {
-	machines, err := c.list(ctx)
+	resp, err := c.client.Get(ctx, c.apiPath, url.Values{})
 	if err != nil {
 		return nil, err
 	}
-	machinesClient := NewMachinesClient(c.client.(*authenticatedClient))
-	result := make([]Machine, 0, len(machines))
-	for _, m := range machines {
-		result = append(result, machinesClient.Machine(m.systemID))
+
+	var machinesData []machineDetails
+	if err := unMarshalJson(resp, &machinesData); err != nil {
+		return nil, err
 	}
+
+	var result []Machine
+	machinesClient := NewMachinesClient(c.client.(*authenticatedClient))
+	for _, machineData := range machinesData {
+		result = append(result, machinesClient.Machine(machineData.SystemID))
+	}
+
 	return result, nil
 }
 
-// list fetches the vm-host's machines. MAAS versions that expose
-// /vm-hosts/{id}/machines/ return them directly; older versions return 404,
-// so fall back to the populated /machines/ list and filter by Parent().
-func (c *vmHostMachines) list(ctx context.Context) ([]*machine, error) {
-	resp, err := c.client.Get(ctx, c.apiPath, url.Values{})
-	if err == nil {
-		if resp.StatusCode == http.StatusNotFound {
-			_ = resp.Body.Close()
-			return c.listByParent(ctx)
-		}
-		var machinesData []*machine
-		if uerr := unMarshalJson(resp, &machinesData); uerr != nil {
-			return nil, uerr
-		}
-		c.attach(machinesData)
-		return machinesData, nil
-	}
-	if !isUnknownVMHostMachinesEndpoint(err) {
-		return nil, err
-	}
-	return c.listByParent(ctx)
-}
-
-func (c *vmHostMachines) listByParent(ctx context.Context) ([]*machine, error) {
-	hostSystemID := c.hostSystemID
-	if hostSystemID == "" {
+// ListPopulated returns the vm-host's machines with the details MAAS already
+// included in the list response, avoiding one GET per machine. MAAS filters
+// machines by pod server-side; the vm-host endpoint's machines call does not
+// exist. `parent` cannot be used as an API filter, only in the UI.
+func (c *vmHostMachines) ListPopulated(ctx context.Context) ([]Machine, error) {
+	name := c.name
+	if name == "" {
 		resp, err := c.client.Get(ctx, fmt.Sprintf("/vm-hosts/%s/", c.systemID), url.Values{})
 		if err != nil {
 			return nil, err
@@ -321,29 +311,27 @@ func (c *vmHostMachines) listByParent(ctx context.Context) ([]*machine, error) {
 		if err := unMarshalJson(resp, &data); err != nil {
 			return nil, err
 		}
-		hostSystemID = data.Host.SystemID
+		name = data.Name
 	}
-	if hostSystemID == "" {
-		return nil, fmt.Errorf("vm-host %s has no host system id", c.systemID)
+	if name == "" {
+		return nil, fmt.Errorf("vm-host %s has no name", c.systemID)
 	}
+	c.name = name
 
-	resp, err := c.client.Get(ctx, "/machines/", url.Values{})
+	resp, err := c.client.Get(ctx, "/machines/", url.Values{"pod": {name}})
 	if err != nil {
 		return nil, err
 	}
-	var all []*machine
-	if err := unMarshalJson(resp, &all); err != nil {
+	var machines []*machine
+	if err := unMarshalJson(resp, &machines); err != nil {
 		return nil, err
 	}
-	result := make([]*machine, 0)
-	for _, m := range all {
-		// Compare the decoded parent directly: Parent() is intentionally
-		// LXD-only, while vm-hosts also back virsh guests.
-		if m.parentSystemID == hostSystemID {
-			result = append(result, m)
-		}
+	c.attach(machines)
+
+	result := make([]Machine, 0, len(machines))
+	for _, m := range machines {
+		result = append(result, m)
 	}
-	c.attach(result)
 	return result, nil
 }
 
@@ -353,28 +341,6 @@ func (c *vmHostMachines) attach(machines []*machine) {
 		m.apiPath = fmt.Sprintf("/machines/%s/", m.systemID)
 		m.params = ParamsBuilder()
 	}
-}
-
-func isUnknownVMHostMachinesEndpoint(err error) bool {
-	if err == nil {
-		return false
-	}
-	msg := strings.ToLower(err.Error())
-	return strings.Contains(msg, "status: 404") || strings.Contains(msg, "unknown api endpoint")
-}
-
-// ListPopulated returns the vm-host's machines with the details MAAS already
-// included in the list response, avoiding one GET per machine.
-func (c *vmHostMachines) ListPopulated(ctx context.Context) ([]Machine, error) {
-	machines, err := c.list(ctx)
-	if err != nil {
-		return nil, err
-	}
-	result := make([]Machine, 0, len(machines))
-	for _, m := range machines {
-		result = append(result, m)
-	}
-	return result, nil
 }
 
 func (c *vmHost) Zone() Zone {

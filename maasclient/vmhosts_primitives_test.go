@@ -32,18 +32,34 @@ func testClient(t *testing.T, handler http.HandlerFunc) ClientSetInterface {
 	return NewAuthenticatedClientSet(server.URL, "consumer:token:secret")
 }
 
-func TestVMHostMachinesListPopulated(t *testing.T) {
+func TestVMHostMachinesListPopulatedUsesPodFilter(t *testing.T) {
+	sawHostMachinesEndpoint := false
 	c := testClient(t, func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodGet || r.URL.Path != "/api/2.0/vm-hosts/7/machines/" {
+		switch r.URL.Path {
+		case "/api/2.0/vm-hosts/7/machines/":
+			sawHostMachinesEndpoint = true
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = w.Write([]byte(`{"message":"Unknown API endpoint"}`))
+		case "/api/2.0/vm-hosts/7/":
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"id":7,"name":"host-7","type":"lxd","host":{"system_id":"host-7"}}`))
+		case "/api/2.0/machines/":
+			if got := r.URL.Query().Get("pod"); got != "host-7" {
+				t.Errorf("pod filter = %q, want host-7", got)
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`[{"system_id":"vm1","hostname":"vm-1","power_type":"lxd","status_name":"Deployed","power_state":"on","tags":["maas-lxd-wlc-cp"],"parent":{"system_id":"host-7"}}]`))
+		default:
 			t.Errorf("unexpected request: %s %s", r.Method, r.URL.Path)
 		}
-		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`[{"system_id":"vm1","hostname":"vm-1","power_type":"lxd","status_name":"Deployed","power_state":"on","tags":["maas-lxd-wlc-cp"],"parent":{"system_id":"7"}}]`))
 	})
 
 	machines, err := c.VMHosts().VMHost("7").Machines().ListPopulated(context.Background())
 	if err != nil {
 		t.Fatalf("ListPopulated: %v", err)
+	}
+	if sawHostMachinesEndpoint {
+		t.Fatal("ListPopulated called the unsupported /vm-hosts/{id}/machines/ endpoint")
 	}
 	if len(machines) != 1 {
 		t.Fatalf("machines = %d, want 1", len(machines))
@@ -52,40 +68,56 @@ func TestVMHostMachinesListPopulated(t *testing.T) {
 	if m.SystemID() != "vm1" || m.Hostname() != "vm-1" || m.State() != "Deployed" {
 		t.Fatalf("machine = %+v", m)
 	}
-	if m.Parent() != "7" {
-		t.Fatalf("parent = %q, want 7", m.Parent())
+	if m.Parent() != "host-7" {
+		t.Fatalf("parent = %q, want host-7", m.Parent())
 	}
 	if len(m.Tags()) != 1 || m.Tags()[0] != "maas-lxd-wlc-cp" {
 		t.Fatalf("tags = %v", m.Tags())
 	}
 }
 
-func TestVMHostMachinesListByParentIncludesVirsh(t *testing.T) {
+func TestVMHostMachinesListPopulatedIncludesVirshGuests(t *testing.T) {
 	c := testClient(t, func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
-		case "/api/2.0/vm-hosts/7/machines/":
-			w.WriteHeader(http.StatusNotFound)
-			_, _ = w.Write([]byte(`{"message":"Unknown API endpoint"}`))
 		case "/api/2.0/vm-hosts/7/":
 			w.Header().Set("Content-Type", "application/json")
 			_, _ = w.Write([]byte(`{"id":7,"name":"host-7","type":"virsh","host":{"system_id":"host-7"}}`))
 		case "/api/2.0/machines/":
+			if got := r.URL.Query().Get("pod"); got != "host-7" {
+				t.Errorf("pod filter = %q, want host-7", got)
+			}
 			w.Header().Set("Content-Type", "application/json")
-			_, _ = w.Write([]byte(`[
-				{"system_id":"vm1","hostname":"vm-1","power_type":"virsh","status_name":"Deployed","parent":{"system_id":"host-7"}},
-				{"system_id":"vm2","hostname":"vm-2","power_type":"lxd","status_name":"Deployed","parent":{"system_id":"other-host"}}
-			]`))
+			_, _ = w.Write([]byte(`[{"system_id":"vm1","hostname":"virsh-1","power_type":"virsh","status_name":"Deployed","parent":{"system_id":"host-7"}}]`))
 		default:
 			t.Errorf("unexpected request: %s %s", r.Method, r.URL.Path)
 		}
 	})
 
-	machines, err := c.VMHosts().VMHost("7").Machines().List(context.Background())
+	machines, err := c.VMHosts().VMHost("7").Machines().ListPopulated(context.Background())
 	if err != nil {
-		t.Fatalf("List fallback: %v", err)
+		t.Fatalf("ListPopulated: %v", err)
 	}
 	if len(machines) != 1 || machines[0].SystemID() != "vm1" {
-		t.Fatalf("machines = %+v, want only virsh guest vm1", machines)
+		t.Fatalf("machines = %+v, want the virsh guest vm1", machines)
+	}
+	// Parent() is deliberately LXD-only; the pod filter must not drop virsh.
+	if machines[0].Parent() != "" {
+		t.Fatalf("Parent() = %q, want empty for a virsh guest", machines[0].Parent())
+	}
+}
+
+func TestVMHostMachinesListKeepsUnsupportedEndpointBehavior(t *testing.T) {
+	c := testClient(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/2.0/vm-hosts/7/machines/" {
+			t.Errorf("unexpected request: %s %s", r.Method, r.URL.Path)
+		}
+		w.WriteHeader(http.StatusNotFound)
+		_, _ = w.Write([]byte(`{"message":"Unknown API endpoint"}`))
+	})
+
+	if _, err := c.VMHosts().VMHost("7").Machines().List(context.Background()); err == nil ||
+		!strings.Contains(err.Error(), "status: 404") {
+		t.Fatalf("List error = %v, want status: 404", err)
 	}
 }
 
@@ -123,38 +155,5 @@ func TestMachineMarkBroken(t *testing.T) {
 	// MarkBroken's POST-only parameters must not leak into a later read.
 	if _, err := m.Get(context.Background()); err != nil {
 		t.Fatalf("Get after MarkBroken: %v", err)
-	}
-}
-
-func TestVMHostMachinesListPopulatedFallback(t *testing.T) {
-	c := testClient(t, func(w http.ResponseWriter, r *http.Request) {
-		switch {
-		case r.URL.Path == "/api/2.0/vm-hosts/7/machines/":
-			w.WriteHeader(http.StatusNotFound)
-			_, _ = w.Write([]byte(`{"message":"Unknown API endpoint"}`))
-		case r.URL.Path == "/api/2.0/vm-hosts/7/":
-			w.Header().Set("Content-Type", "application/json")
-			_, _ = w.Write([]byte(`{"id":7,"name":"host-7","type":"lxd","host":{"system_id":"host-7"}}`))
-		case r.URL.Path == "/api/2.0/machines/":
-			w.Header().Set("Content-Type", "application/json")
-			_, _ = w.Write([]byte(`[
-				{"system_id":"vm1","hostname":"vm-1","power_type":"lxd","status_name":"Deployed","tags":["maas-lxd-wlc-cp"],"parent":{"system_id":"host-7"}},
-				{"system_id":"vm2","hostname":"vm-2","power_type":"lxd","status_name":"Deployed","parent":{"system_id":"other-host"}}
-			]`))
-		default:
-			t.Errorf("unexpected request: %s %s", r.Method, r.URL.Path)
-		}
-	})
-
-	machines, err := c.VMHosts().VMHost("7").Machines().ListPopulated(context.Background())
-	if err != nil {
-		t.Fatalf("ListPopulated fallback: %v", err)
-	}
-	if len(machines) != 1 {
-		t.Fatalf("machines = %d, want 1", len(machines))
-	}
-	m := machines[0]
-	if m.SystemID() != "vm1" || m.Parent() != "host-7" || m.Hostname() != "vm-1" {
-		t.Fatalf("machine = %+v", m)
 	}
 }

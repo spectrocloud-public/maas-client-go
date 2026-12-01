@@ -402,6 +402,9 @@ func (m *machine) Delete(ctx context.Context) error {
 }
 
 // MarkBroken marks the machine Broken with an optional comment.
+//
+// On a powered-on machine MAAS releases it first, which powers it off. Callers
+// should use this only for a machine that failed to deploy.
 func (m *machine) MarkBroken(ctx context.Context, comment string) (Machine, error) {
 	// Build the POST parameters locally: keeping op=mark_broken on the
 	// machine would turn a later Get into a GET for a POST-only operation.
