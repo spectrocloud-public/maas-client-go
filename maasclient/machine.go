@@ -68,6 +68,9 @@ type Machine interface {
 	Tags() []string
 	// Parent returns the parent system_id when power_type is "lxd", or empty string otherwise
 	Parent() string
+	// SetStorageLayout applies a MAAS storage layout (flat, lvm, bcache, blank, ...) to a
+	// Ready or Allocated machine.
+	SetStorageLayout(ctx context.Context, layout string) error
 }
 
 type PowerManagerOn interface {
@@ -610,4 +613,15 @@ func NewMachinesClient(client *authenticatedClient) Machines {
 		apiPath: "/machines/",
 		params:  ParamsBuilder(),
 	}}
+}
+
+func (m *machine) SetStorageLayout(ctx context.Context, layout string) error {
+	m.params.Reset()
+	m.params.Set(Operation, OperationSetStorageLayout)
+	m.params.Set(StorageLayoutKey, layout)
+	res, err := m.client.Post(ctx, m.apiPath, m.params.Values())
+	if err != nil {
+		return err
+	}
+	return unMarshalJson(res, nil)
 }

@@ -62,6 +62,8 @@ const (
 	LinkIDKey          = "id"
 	ParentKey          = "parent"
 	EphemeralDeployKey = "ephemeral_deploy"
+	DefaultGatewayKey  = "default_gateway"
+	StorageLayoutKey   = "storage_layout"
 
 	// Network interface modes for link_subnet (MAAS API: AUTO, DHCP, STATIC, LINK_UP).
 	// Use lowercase to match existing API usage. See https://maas.io/docs/interfaces
@@ -82,4 +84,5 @@ const (
 	OperationCreateBridge     = "create_bridge"
 	OperationReleaseIPAddress = "release"
 	OperationMarkBroken       = "mark_broken"
+	OperationSetStorageLayout = "set_storage_layout"
 )
