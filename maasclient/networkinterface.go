@@ -58,6 +58,9 @@ type NetworkInterface interface {
 	// Use on Deployed machines where UnlinkSubnet is rejected (409); the UI uses this path.
 	// mode follows the same semantics as LinkSubnetWithMode; defaults to ModeAuto if empty.
 	LinkSubnetWithForce(ctx context.Context, subnetID string, mode string, ipAddress string) error
+	// LinkSubnetWithOptions links a subnet with every link_subnet option, including
+	// default_gateway.
+	LinkSubnetWithOptions(ctx context.Context, opts LinkSubnetOptions) error
 	// UnlinkSubnet unlinks a subnet from this interface
 	UnlinkSubnet(ctx context.Context, linkID string) error
 	// UpdateIPConfiguration updates an existing link's IP configuration directly
@@ -325,12 +328,15 @@ func (ni *networkInterface) LinkSubnet(ctx context.Context, subnetID string, ipA
 	return unMarshalJson(res, nil)
 }
 
-func (ni *networkInterface) linkSubnetWithMode(ctx context.Context, subnetID string, mode string, ipAddress string, force bool) error {
+func (ni *networkInterface) linkSubnetWithMode(ctx context.Context, subnetID string, mode string, ipAddress string, force bool, defaultGateway bool) error {
 	ni.params.Reset()
 	ni.params.Set(Operation, OperationLinkSubnet)
 	ni.params.Set(SubnetKey, subnetID)
 	if force {
 		ni.params.Set(ForceKey, TrueKey)
+	}
+	if defaultGateway {
+		ni.params.Set(DefaultGatewayKey, TrueKey)
 	}
 	if mode == "" {
 		mode = ModeAuto
@@ -348,11 +354,11 @@ func (ni *networkInterface) linkSubnetWithMode(ctx context.Context, subnetID str
 }
 
 func (ni *networkInterface) LinkSubnetWithMode(ctx context.Context, subnetID string, mode string, ipAddress string) error {
-	return ni.linkSubnetWithMode(ctx, subnetID, mode, ipAddress, false)
+	return ni.linkSubnetWithMode(ctx, subnetID, mode, ipAddress, false, false)
 }
 
 func (ni *networkInterface) LinkSubnetWithForce(ctx context.Context, subnetID string, mode string, ipAddress string) error {
-	return ni.linkSubnetWithMode(ctx, subnetID, mode, ipAddress, true)
+	return ni.linkSubnetWithMode(ctx, subnetID, mode, ipAddress, true, false)
 }
 
 func (ni *networkInterface) UnlinkSubnet(ctx context.Context, linkID string) error {
@@ -748,4 +754,21 @@ func NewNetworkInterfacesClient(client *authenticatedClient) NetworkInterfaces {
 			params:  ParamsBuilder(),
 		},
 	}
+}
+
+// LinkSubnetOptions are the parameters of the MAAS link_subnet operation.
+type LinkSubnetOptions struct {
+	SubnetID string
+	// Mode is auto, dhcp, static or link_up; empty means auto.
+	Mode string
+	// IPAddress is only sent for static; empty lets MAAS pick a free address.
+	IPAddress string
+	// Force removes the interface's other links.
+	Force bool
+	// DefaultGateway makes the subnet's gateway the machine's default route (auto or static only).
+	DefaultGateway bool
+}
+
+func (ni *networkInterface) LinkSubnetWithOptions(ctx context.Context, opts LinkSubnetOptions) error {
+	return ni.linkSubnetWithMode(ctx, opts.SubnetID, opts.Mode, opts.IPAddress, opts.Force, opts.DefaultGateway)
 }
