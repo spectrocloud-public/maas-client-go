@@ -71,6 +71,41 @@ func TestIntegrationVMHostReadOnly(t *testing.T) {
 	}
 }
 
+// TestIntegrationVMHostRefresh refreshes a specific vm-host. Set
+// MAAS_TEST_VM_HOST_ID to the numeric id of a disposable lab vm-host; refresh
+// makes MAAS resync the host's VM records.
+func TestIntegrationVMHostRefresh(t *testing.T) {
+	id := os.Getenv("MAAS_TEST_VM_HOST_ID")
+	if id == "" {
+		t.Skip("MAAS_TEST_VM_HOST_ID is required")
+	}
+	c := integrationClient(t)
+
+	host, err := c.VMHosts().VMHost(id).Refresh(context.Background())
+	if err != nil {
+		code, _ := HTTPStatus(err)
+		t.Fatalf("VMHost.Refresh: %v (HTTP status %d)", err, code)
+	}
+	t.Logf("refreshed host id=%s name=%s type=%s", host.SystemID(), host.Name(), host.Type())
+}
+
+// TestIntegrationMachineQueryPowerState queries a machine's power controller.
+// Set MAAS_TEST_POWER_MACHINE_ID; the query does not change the machine.
+func TestIntegrationMachineQueryPowerState(t *testing.T) {
+	id := os.Getenv("MAAS_TEST_POWER_MACHINE_ID")
+	if id == "" {
+		t.Skip("MAAS_TEST_POWER_MACHINE_ID is required")
+	}
+	c := integrationClient(t)
+
+	state, err := c.Machines().Machine(id).QueryPowerState(context.Background())
+	if err != nil {
+		code, _ := HTTPStatus(err)
+		t.Fatalf("Machine.QueryPowerState: %v (HTTP status %d)", err, code)
+	}
+	t.Logf("machine %s power state=%s", id, state)
+}
+
 // TestIntegrationMachineMarkBroken marks a specific machine Broken. Set
 // MAAS_TEST_BROKEN_MACHINE_ID to a disposable machine; this is destructive.
 func TestIntegrationMachineMarkBroken(t *testing.T) {

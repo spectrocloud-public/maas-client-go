@@ -157,3 +157,99 @@ func TestMachineMarkBroken(t *testing.T) {
 		t.Fatalf("Get after MarkBroken: %v", err)
 	}
 }
+
+func TestVMHostRefresh(t *testing.T) {
+	c := testClient(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost || r.URL.Path != "/api/2.0/vm-hosts/7/" {
+			t.Errorf("unexpected request: %s %s", r.Method, r.URL.Path)
+		}
+		body, _ := io.ReadAll(r.Body)
+		if !strings.Contains(string(body), "op=refresh") {
+			t.Errorf("body missing op=refresh: %s", body)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"id":7,"name":"host-7","type":"lxd","zone":{"id":1,"name":"az1"},"pool":{"id":2,"name":"pool"}}`))
+	})
+
+	host, err := c.VMHosts().VMHost("7").Refresh(context.Background())
+	if err != nil {
+		t.Fatalf("Refresh: %v", err)
+	}
+	if host.SystemID() != "7" || host.Name() != "host-7" {
+		t.Fatalf("host = %s/%s", host.SystemID(), host.Name())
+	}
+	if host.Zone() == nil || host.Zone().Name() != "az1" {
+		t.Fatalf("zone = %#v", host.Zone())
+	}
+}
+
+func TestVMHostRefreshUnreachableCarriesStatus(t *testing.T) {
+	c := testClient(t, func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusServiceUnavailable)
+		_, _ = w.Write([]byte("Failed talking to pod: connection refused"))
+	})
+
+	_, err := c.VMHosts().VMHost("7").Refresh(context.Background())
+	if err == nil {
+		t.Fatal("Refresh error = nil, want 503")
+	}
+	if code, ok := HTTPStatus(err); !ok || code != http.StatusServiceUnavailable {
+		t.Fatalf("HTTPStatus = %d, %v; want 503, true", code, ok)
+	}
+	if want := "status: 503, message: Failed talking to pod: connection refused"; err.Error() != want {
+		t.Fatalf("error = %q, want %q (message format must not change)", err.Error(), want)
+	}
+}
+
+func TestMachineQueryPowerState(t *testing.T) {
+	for _, state := range []string{"on", "off"} {
+		t.Run(state, func(t *testing.T) {
+			c := testClient(t, func(w http.ResponseWriter, r *http.Request) {
+				if r.Method != http.MethodGet || r.URL.Path != "/api/2.0/machines/abc/op-query_power_state" {
+					t.Errorf("unexpected request: %s %s", r.Method, r.URL.Path)
+				}
+				if r.URL.RawQuery != "" {
+					t.Errorf("query = %q, want none", r.URL.RawQuery)
+				}
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = w.Write([]byte(`{"state":"` + state + `"}`))
+			})
+			got, err := c.Machines().Machine("abc").QueryPowerState(context.Background())
+			if err != nil || got != state {
+				t.Fatalf("QueryPowerState = %q, %v; want %q", got, err, state)
+			}
+		})
+	}
+}
+
+func TestMachineQueryPowerStateErrors(t *testing.T) {
+	t.Run("power controller unreachable", func(t *testing.T) {
+		c := testClient(t, func(w http.ResponseWriter, r *http.Request) {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			_, _ = w.Write([]byte("Unable to query power state"))
+		})
+		_, err := c.Machines().Machine("abc").QueryPowerState(context.Background())
+		if code, ok := HTTPStatus(err); !ok || code != http.StatusServiceUnavailable {
+			t.Fatalf("HTTPStatus(%v) = %d, %v; want 503", err, code, ok)
+		}
+	})
+	t.Run("empty state", func(t *testing.T) {
+		c := testClient(t, func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{}`))
+		})
+		_, err := c.Machines().Machine("abc").QueryPowerState(context.Background())
+		if err == nil {
+			t.Fatal("error = nil, want an error for a reply without state")
+		}
+		if _, ok := HTTPStatus(err); ok {
+			t.Fatalf("HTTPStatus(%v) reported a status for a 200 reply", err)
+		}
+	})
+}
+
+func TestHTTPStatusNoStatusForTransportErrors(t *testing.T) {
+	if _, ok := HTTPStatus(context.DeadlineExceeded); ok {
+		t.Fatal("HTTPStatus reported a status for a non-HTTP error")
+	}
+}

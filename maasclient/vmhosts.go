@@ -35,6 +35,8 @@ type VMHost interface {
 	Get(ctx context.Context) (VMHost, error)
 	Update(ctx context.Context, params Params) (VMHost, error)
 	Delete(ctx context.Context) error
+	// Refresh asks MAAS to contact the host's hypervisor and resync the vm-host.
+	Refresh(ctx context.Context) (VMHost, error)
 
 	// VM Host specific operations
 	Composer() VMComposer
@@ -222,6 +224,37 @@ func (c *vmHost) Update(ctx context.Context, params Params) (VMHost, error) {
 func (c *vmHost) Delete(ctx context.Context) error {
 	_, err := c.client.Delete(ctx, c.apiPath, url.Values{})
 	return err
+}
+
+// Refresh asks MAAS to refresh the vm-host (POST op=refresh). MAAS contacts
+// the host's hypervisor API (LXD on 8443) while the request is open, so the call
+// doubles as a reachability check: success means the API answered; a
+// *StatusError (see HTTPStatus) carries MAAS's status when it did not, typically
+// 503 "Failed talking to pod" or 500.
+//
+// A refresh also makes MAAS reconcile the vm-host's resources and VM records
+// with what the hypervisor reports.
+func (c *vmHost) Refresh(ctx context.Context) (VMHost, error) {
+	params := ParamsBuilder().Set(Operation, OperationRefreshVMHost)
+	resp, err := c.client.Post(ctx, c.apiPath, params.Values())
+	if err != nil {
+		return nil, err
+	}
+
+	var vmHostData vmHostDetails
+	if err := unMarshalJson(resp, &vmHostData); err != nil {
+		return nil, err
+	}
+
+	systemID := c.systemID
+	if vmHostData.ID != 0 {
+		systemID = strconv.Itoa(vmHostData.ID)
+	}
+	return &vmHost{
+		Controller: c.Controller,
+		systemID:   systemID,
+		data:       vmHostData,
+	}, nil
 }
 
 func (c *vmHost) Composer() VMComposer {

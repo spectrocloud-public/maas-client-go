@@ -82,4 +82,5 @@ const (
 	OperationCreateBridge     = "create_bridge"
 	OperationReleaseIPAddress = "release"
 	OperationMarkBroken       = "mark_broken"
+	OperationRefreshVMHost    = "refresh"
 )
