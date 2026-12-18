@@ -35,6 +35,8 @@ type Machine interface {
 	Get(ctx context.Context) (Machine, error)
 	Delete(ctx context.Context) error
 	MarkBroken(ctx context.Context, comment string) (Machine, error)
+	// QueryPowerState asks MAAS to query the machine's power controller now.
+	QueryPowerState(ctx context.Context) (string, error)
 	Releaser() MachineReleaser
 	Modifier() MachineModifier
 	Deployer() MachineDeployer
@@ -399,6 +401,30 @@ func (m *machine) Delete(ctx context.Context) error {
 	}
 
 	return unMarshalJson(res, nil)
+}
+
+// QueryPowerState asks MAAS to query the machine's power controller (BMC, or
+// the hypervisor for a VM) now and returns the state it reports: "on", "off" or
+// "unknown"/"error". Unlike PowerState, which returns the value MAAS last
+// stored, this is a live read; MAAS may take up to 30s while the power
+// controller answers. It does not change the machine. When the power controller
+// does not answer, MAAS replies with an error status, available through
+// HTTPStatus (commonly 503).
+func (m *machine) QueryPowerState(ctx context.Context) (string, error) {
+	res, err := m.client.Get(ctx, m.apiPath+"op-query_power_state", url.Values{})
+	if err != nil {
+		return "", err
+	}
+	var reply struct {
+		State string `json:"state"`
+	}
+	if err := unMarshalJson(res, &reply); err != nil {
+		return "", err
+	}
+	if reply.State == "" {
+		return "", fmt.Errorf("power state reply for machine %s has no state", m.systemID)
+	}
+	return reply.State, nil
 }
 
 // MarkBroken marks the machine Broken with an optional comment.

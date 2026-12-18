@@ -18,7 +18,6 @@ package maasclient
 
 import (
 	"encoding/json"
-	"fmt"
 	"io/ioutil"
 	"net/http"
 )
@@ -48,10 +47,8 @@ func unMarshalJson(res *http.Response, v interface{}) error {
 			return json.Unmarshal(bodyBytes, v)
 		}
 		return nil
-	case res.StatusCode >= 300:
-		return fmt.Errorf("status: %d, message: %s", res.StatusCode, bodyBytes)
 	}
-	return fmt.Errorf("status: %d, message: %s", res.StatusCode, bodyBytes)
+	return &StatusError{StatusCode: res.StatusCode, Body: string(bodyBytes)}
 }
 
 func statusAcceptable(status int) bool {
