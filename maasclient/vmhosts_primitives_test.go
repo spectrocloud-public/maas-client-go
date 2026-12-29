@@ -253,3 +253,54 @@ func TestHTTPStatusNoStatusForTransportErrors(t *testing.T) {
 		t.Fatal("HTTPStatus reported a status for a non-HTTP error")
 	}
 }
+
+func TestMachineEvents(t *testing.T) {
+	c := testClient(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet || r.URL.Path != "/api/2.0/events/" {
+			t.Errorf("unexpected request: %s %s", r.Method, r.URL.Path)
+		}
+		q := r.URL.Query()
+		if q.Get("op") != "query" || q.Get("id") != "abc" || q.Get("limit") != "20" {
+			t.Errorf("query = %q, want op=query id=abc limit=20", r.URL.RawQuery)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		// Shape of a MAAS 3.6 reply, newest first (lab: a pod VM whose LXD host was down).
+		_, _ = w.Write([]byte(`{"count":2,"events":[
+			{"username":"admin","node":"abc","hostname":"vm-1","id":12,"level":"INFO","created":"Tue, 29 Dec. 2026 06:26:37","type":"Releasing","description":""},
+			{"username":"admin","node":"abc","hostname":"vm-1","id":11,"level":"INFO","created":"Tue, 29 Dec. 2026 06:24:46","type":"Deployed","description":""}],
+			"prev_uri":"","next_uri":""}`))
+	})
+	got, err := c.Machines().Machine("abc").Events(context.Background(), 20)
+	if err != nil {
+		t.Fatalf("Events: %v", err)
+	}
+	if len(got) != 2 || got[0].Type != "Releasing" || got[0].ID != 12 || got[1].Type != "Deployed" {
+		t.Fatalf("Events = %+v", got)
+	}
+}
+
+func TestMachineEventsErrors(t *testing.T) {
+	t.Run("MAAS error status", func(t *testing.T) {
+		c := testClient(t, func(w http.ResponseWriter, r *http.Request) {
+			w.WriteHeader(http.StatusInternalServerError)
+			_, _ = w.Write([]byte("boom"))
+		})
+		_, err := c.Machines().Machine("abc").Events(context.Background(), 0)
+		if code, ok := HTTPStatus(err); !ok || code != http.StatusInternalServerError {
+			t.Fatalf("HTTPStatus(%v) = %d, %v; want 500", err, code, ok)
+		}
+	})
+	t.Run("no limit uses the MAAS default", func(t *testing.T) {
+		c := testClient(t, func(w http.ResponseWriter, r *http.Request) {
+			if _, ok := r.URL.Query()["limit"]; ok {
+				t.Errorf("limit sent for limit 0: %q", r.URL.RawQuery)
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"count":0,"events":[]}`))
+		})
+		got, err := c.Machines().Machine("abc").Events(context.Background(), 0)
+		if err != nil || len(got) != 0 {
+			t.Fatalf("Events = %+v, %v", got, err)
+		}
+	})
+}

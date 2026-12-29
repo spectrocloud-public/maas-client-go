@@ -106,6 +106,33 @@ func TestIntegrationMachineQueryPowerState(t *testing.T) {
 	t.Logf("machine %s power state=%s", id, state)
 }
 
+// TestIntegrationMachineEvents reads a machine's most recent events. Set
+// MAAS_TEST_EVENTS_MACHINE_ID; the read does not change the machine.
+func TestIntegrationMachineEvents(t *testing.T) {
+	id := os.Getenv("MAAS_TEST_EVENTS_MACHINE_ID")
+	if id == "" {
+		t.Skip("MAAS_TEST_EVENTS_MACHINE_ID is required")
+	}
+	c := integrationClient(t)
+
+	events, err := c.Machines().Machine(id).Events(context.Background(), 5)
+	if err != nil {
+		code, _ := HTTPStatus(err)
+		t.Fatalf("Machine.Events: %v (HTTP status %d)", err, code)
+	}
+	if len(events) == 0 || len(events) > 5 {
+		t.Fatalf("Machine.Events returned %d events, want 1-5", len(events))
+	}
+	for i := 1; i < len(events); i++ {
+		if events[i].ID > events[i-1].ID {
+			t.Fatalf("events are not newest first: id %d after %d", events[i].ID, events[i-1].ID)
+		}
+	}
+	for _, ev := range events {
+		t.Logf("machine %s event id=%d type=%q created=%s", id, ev.ID, ev.Type, ev.Created)
+	}
+}
+
 // TestIntegrationMachineMarkBroken marks a specific machine Broken. Set
 // MAAS_TEST_BROKEN_MACHINE_ID to a disposable machine; this is destructive.
 func TestIntegrationMachineMarkBroken(t *testing.T) {
