@@ -37,6 +37,8 @@ type Machine interface {
 	MarkBroken(ctx context.Context, comment string) (Machine, error)
 	// QueryPowerState asks MAAS to query the machine's power controller now.
 	QueryPowerState(ctx context.Context) (string, error)
+	// Events returns the machine's most recent MAAS events, newest first.
+	Events(ctx context.Context, limit int) ([]Event, error)
 	Releaser() MachineReleaser
 	Modifier() MachineModifier
 	Deployer() MachineDeployer
@@ -636,4 +638,45 @@ func NewMachinesClient(client *authenticatedClient) Machines {
 		apiPath: "/machines/",
 		params:  ParamsBuilder(),
 	}}
+}
+
+// Event is one entry of a machine's MAAS event log, as listed by the events
+// API (GET /events/?op=query&id=<system_id>). Created is MAAS's display string
+// (for example "Tue, 29 Dec. 2026 06:26:37") with no time zone: order events by
+// ID, or keep the order Events returns, never by Created.
+type Event struct {
+	ID          int    `json:"id"`
+	Type        string `json:"type"`
+	Description string `json:"description"`
+	Level       string `json:"level"`
+	Created     string `json:"created"`
+}
+
+// Events returns up to limit of the machine's most recent MAAS events, newest
+// first. The event log records actions the machine's status may not show: a
+// release that MAAS refused (for example a pod VM whose LXD host is
+// unreachable) logs a "Releasing" event while the status stays Deployed. A
+// limit of zero or less uses the MAAS default (100).
+//
+// The query sends no level, so MAAS returns its default: INFO and above. That
+// includes status events such as Releasing and Deployed; DEBUG events are not
+// returned. Order by ID, not Created (see Event).
+func (m *machine) Events(ctx context.Context, limit int) ([]Event, error) {
+	params := url.Values{}
+	params.Set("op", "query")
+	params.Set("id", m.systemID)
+	if limit > 0 {
+		params.Set("limit", strconv.Itoa(limit))
+	}
+	res, err := m.client.Get(ctx, "/events/", params)
+	if err != nil {
+		return nil, err
+	}
+	var reply struct {
+		Events []Event `json:"events"`
+	}
+	if err := unMarshalJson(res, &reply); err != nil {
+		return nil, err
+	}
+	return reply.Events, nil
 }
