@@ -19,9 +19,11 @@ package maasclient
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
+	"strings"
 )
 
 const (
@@ -30,11 +32,15 @@ const (
 
 type Tags interface {
 	List(ctx context.Context) ([]Tag, error)
-	// Create creates a new tag with the given name
+	// Create creates a new tag with the given name. A tag that already exists
+	// counts as created; any other MAAS error status is returned as *StatusError.
 	Create(ctx context.Context, tagName string) error
-	// Assign applies the given tag name to the provided machine system ID
+	// Assign applies the given tag name to the provided machine system ID. A MAAS
+	// error status (including 404 for an unknown tag) is returned as *StatusError.
 	Assign(ctx context.Context, tagName string, systemID string) error
-	// Unassign removes the given tag name from the provided machine system ID
+	// Unassign removes the given tag name from the provided machine system ID. A
+	// 404 (the tag no longer exists) counts as done; any other MAAS error status
+	// is returned as *StatusError.
 	Unassign(ctx context.Context, tagName string, systemID string) error
 	// Delete deletes the tag definition, which also unassigns it from every
 	// machine. A 404 counts as done.
@@ -74,7 +80,16 @@ func (ds *tags) Create(ctx context.Context, tagName string) error {
 	}
 	params := url.Values{}
 	params.Set("name", tagName)
-	_, err := ds.client.Post(ctx, ds.apiPath, params)
+	resp, err := ds.client.Post(ctx, ds.apiPath, params)
+	if err != nil {
+		return err
+	}
+	err = unMarshalJson(resp, nil)
+	var se *StatusError
+	if errors.As(err, &se) && se.StatusCode == http.StatusBadRequest &&
+		strings.Contains(strings.ToLower(se.Body), "already exists") {
+		return nil
+	}
 	return err
 }
 
@@ -85,9 +100,13 @@ func (ds *tags) Assign(ctx context.Context, tagName string, systemID string) err
 	params := url.Values{}
 	params.Set("add", systemID)
 	path := fmt.Sprintf("%s%s/op-update_nodes", ds.apiPath, url.PathEscape(tagName))
-	_, err := ds.client.Post(ctx, path, params)
-	return err
-
+	resp, err := ds.client.Post(ctx, path, params)
+	if err != nil {
+		return err
+	}
+	// The transport returns no error for an HTTP error status, so a 5xx would
+	// otherwise read as an applied tag.
+	return unMarshalJson(resp, nil)
 }
 
 func (ds *tags) Unassign(ctx context.Context, tagName string, systemID string) error {
@@ -97,8 +116,16 @@ func (ds *tags) Unassign(ctx context.Context, tagName string, systemID string) e
 	params := url.Values{}
 	params.Set("remove", systemID)
 	path := fmt.Sprintf("%s%s/op-update_nodes", ds.apiPath, url.PathEscape(tagName))
-	_, err := ds.client.Post(ctx, path, params)
-	return err
+	resp, err := ds.client.Post(ctx, path, params)
+	if err != nil {
+		return err
+	}
+	if resp.StatusCode == http.StatusNotFound {
+		// The tag is gone, so it is on no machine.
+		_ = resp.Body.Close()
+		return nil
+	}
+	return unMarshalJson(resp, nil)
 }
 
 func (ds *tags) Delete(ctx context.Context, tagName string) error {
